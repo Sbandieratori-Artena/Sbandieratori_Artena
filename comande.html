@@ -33,6 +33,10 @@ h2{font:700 1.05rem Cinzel,serif;color:var(--red);margin:0 0 12px}.eyebrow{font-
    <button class="table-btn" data-table="4" type="button">TAVOLO 4<small class="table-state">Libero</small></button>
   </div>
  </section>
+ <section class="panel" id="stationPanel" hidden>
+  <div class="eyebrow">Passaggio 1B</div><h2>Seleziona la postazione</h2>
+  <div class="tables" id="stations" style="grid-template-columns:repeat(2,1fr)"></div>
+ </section>
  <section class="panel">
   <div class="eyebrow">Passaggio 2</div><h2 id="menuTitle">Scegli i prodotti</h2>
   <div class="categories" id="categories"></div><div class="products" id="products"></div>
@@ -49,7 +53,11 @@ h2{font:700 1.05rem Cinzel,serif;color:var(--red);margin:0 0 12px}.eyebrow{font-
   <h2>Comande del tavolo selezionato</h2><div id="tableOrders"><p class="hint">Seleziona un tavolo per vedere le comande.</p></div>
   <button class="danger" id="closeTable" type="button" style="width:100%;margin-top:10px">Chiudi tavolo e azzera comande</button>
  </section>
- <section class="panel"><h2>Storico recente</h2><div id="history"><p class="hint">Nessuna comanda registrata.</p></div></section>
+ <section class="panel"><h2>Registro completo delle comande</h2>
+  <p class="hint">Archivio cronologico salvato su questo telefono. Le comande restano registrate anche dopo la chiusura del tavolo.</p>
+  <div class="row" style="margin:10px 0"><select class="field" id="historyFilter"><option value="all">Tutti i tavoli</option><option value="1">Tavolo 1</option><option value="2">Tavolo 2</option><option value="3">Tavolo 3</option><option value="4">Tavolo 4</option></select><button class="secondary" id="exportCsv" type="button">Esporta CSV</button></div>
+  <div id="history"><p class="hint">Nessuna comanda registrata.</p></div>
+ </section>
  <p class="hint no-print">I dati vengono salvati nella memoria del browser di questo telefono. Non vengono sincronizzati con altri dispositivi e possono andare persi cancellando i dati del browser.</p>
 </main>
 <div id="ticket"></div>
@@ -67,7 +75,12 @@ const MENU=[
  {cat:'Primi',name:'Gnocchi — sugo di maiale',price:8,desc:'Primo piatto · Solo pranzo'},
  {cat:'Primi',name:'Gnocchi — ragù bianco',price:8,desc:'Primo piatto · Solo pranzo'},
  {cat:'Primi',name:'Pasta al pomodoro bambini',price:6},
- {cat:'Secondi',name:'Panino salsiccia / cotoletta / hamburger + salse',price:5,desc:'Verdura aggiuntiva +1 €'},
+ {cat:'Panini',name:'Panino con salsiccia',price:5,desc:'Con salse'},
+ {cat:'Panini',name:'Panino con salsiccia + verdure',price:6,desc:'Con salse'},
+ {cat:'Panini',name:'Panino con cotoletta',price:5,desc:'Con salse'},
+ {cat:'Panini',name:'Panino con cotoletta + verdure',price:6,desc:'Con salse'},
+ {cat:'Panini',name:'Panino con hamburger',price:5,desc:'Con salse'},
+ {cat:'Panini',name:'Panino con hamburger + verdure',price:6,desc:'Con salse'},
  {cat:'Secondi',name:'Cotoletta al piatto con patatine + salse',price:7},
  {cat:'Secondi',name:'Arrosticini (5 pz)',price:6},
  {cat:'Secondi',name:'Grigliata mista di carne',price:12},
@@ -90,25 +103,30 @@ const MENU=[
  {cat:'Menù fissi',name:'Menù Completo adulto',price:30,desc:'Tagliere, primo del giorno, grigliata mista, contorno, acqua o vino, caffè'},
  {cat:'Menù fissi',name:'Menù Bimbi',price:12,desc:'Penne al pomodoro, cotoletta, patatine, acqua ½ lt'}
 ];
-const KEY='taverna_comande_v1';let selectedTable=null,activeCategory='Antipasti',cart=[];let data=load();
-function load(){try{return JSON.parse(localStorage.getItem(KEY))||{tables:{},history:[]}}catch(e){return {tables:{},history:[]}}}
+const KEY='taverna_comande_v1';let selectedTable=null,selectedStation=null,activeCategory='Antipasti',cart=[];let data=load();
+function load(){try{let d=JSON.parse(localStorage.getItem(KEY))||{tables:{},history:[]};d.tables=d.tables||{};d.history=d.history||[];return d}catch(e){return {tables:{},history:[]}}}
 function save(){localStorage.setItem(KEY,JSON.stringify(data));renderTables();renderTableOrders();renderHistory()}
 function euro(n){return '€ '+n.toFixed(2).replace('.',',')}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function categories(){return ['Antipasti','Primi','Secondi','Contorni','Fritti','Dolci','Bevande','Menù fissi']}
+function categories(){return ['Antipasti','Primi','Panini','Secondi','Contorni','Fritti','Dolci','Bevande','Menù fissi']}
 function renderCategories(){document.getElementById('categories').innerHTML=categories().map(c=>`<button type="button" class="cat ${c===activeCategory?'active':''}" data-cat="${c}">${c}</button>`).join('');document.querySelectorAll('.cat').forEach(b=>b.onclick=()=>{activeCategory=b.dataset.cat;renderCategories();renderProducts()})}
 function renderProducts(){let list=MENU.filter(p=>p.cat===activeCategory);document.getElementById('products').innerHTML=list.map(p=>`<article class="product"><strong>${esc(p.name)}</strong>${p.desc?`<span class="desc">${esc(p.desc)}</span>`:''}<span class="price">${euro(p.price)}</span><button class="add" type="button" data-name="${esc(p.name)}">＋ Aggiungi</button></article>`).join('');document.querySelectorAll('.add').forEach(b=>b.onclick=()=>addItem(b.dataset.name))}
 function addItem(name){if(!selectedTable){alert('Seleziona prima il tavolo.');return}let p=MENU.find(x=>x.name===name);let line=cart.find(x=>x.name===name);if(line)line.qty++;else cart.push({name:p.name,price:p.price,qty:1});renderCart()}
 function renderCart(){let el=document.getElementById('cart');if(!cart.length){el.innerHTML='<div class="cart-empty">Nessun prodotto aggiunto.</div>';return}el.innerHTML=cart.map((x,i)=>`<div class="cart-line"><div><div class="cart-name">${esc(x.name)}</div><div class="qty"><button type="button" data-dec="${i}">−</button><span>${x.qty}</span><button type="button" data-inc="${i}">＋</button></div><button class="remove" type="button" data-rem="${i}">Rimuovi</button></div><div class="cart-price">${euro(x.price*x.qty)}</div></div>`).join('')+`<div class="total"><span>Totale indicativo</span><span>${euro(cart.reduce((s,x)=>s+x.price*x.qty,0))}</span></div>`;document.querySelectorAll('[data-dec]').forEach(b=>b.onclick=()=>{let x=cart[+b.dataset.dec];x.qty--;if(x.qty<=0)cart.splice(+b.dataset.dec,1);renderCart()});document.querySelectorAll('[data-inc]').forEach(b=>b.onclick=()=>{cart[+b.dataset.inc].qty++;renderCart()});document.querySelectorAll('[data-rem]').forEach(b=>b.onclick=()=>{cart.splice(+b.dataset.rem,1);renderCart()})}
-function renderTables(){document.querySelectorAll('.table-btn').forEach(b=>{let n=b.dataset.table,orders=data.tables[n]||[];b.classList.toggle('active',String(selectedTable)===n);b.querySelector('small').textContent=orders.length?orders.length+' com.':'Libero'})}
-function renderTableOrders(){let el=document.getElementById('tableOrders');if(!selectedTable){el.innerHTML='<p class="hint">Seleziona un tavolo per vedere le comande.</p>';return}let orders=data.tables[selectedTable]||[];el.innerHTML=orders.length?orders.map((o,i)=>`<div class="history-item"><strong>Comanda ${i+1}</strong> · ${new Date(o.time).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}<br>${o.items.map(x=>`${x.qty} × ${esc(x.name)}`).join('<br>')}${o.note?`<br><em>Nota: ${esc(o.note)}</em>`:''}</div>`).join(''):'<p class="hint">Nessuna comanda ancora inviata a questo tavolo.</p>'}
-function renderHistory(){let el=document.getElementById('history');let arr=data.history.slice(-8).reverse();el.innerHTML=arr.length?arr.map(o=>`<div class="history-item"><strong>Tavolo ${o.table}</strong> · ${new Date(o.time).toLocaleString('it-IT')}<br>${o.items.map(x=>`${x.qty} × ${esc(x.name)}`).join(', ')}</div>`).join(''):'<p class="hint">Nessuna comanda registrata.</p>'}
-function printOrder(order){let t=document.getElementById('ticket');t.innerHTML=`<h1>TAVERNA DELLO SBANDIERATORE</h1><div class="center">COMANDA CUCINA</div><div class="rule"></div><div class="trow"><strong>TAVOLO ${order.table}</strong><span>${new Date(order.time).toLocaleString('it-IT')}</span></div><div class="rule"></div>${order.items.map(x=>`<div class="trow"><strong>${x.qty} × ${esc(x.name)}</strong></div>`).join('')} ${order.note?`<div class="rule"></div><div class="note"><strong>NOTE:</strong> ${esc(order.note)}</div>`:''}<div class="rule"></div><div class="center">Buon lavoro!</div>`;window.print()}
-document.querySelectorAll('.table-btn').forEach(b=>b.onclick=()=>{selectedTable=b.dataset.table;cart=[];document.getElementById('orderNote').value='';renderTables();renderCart();renderTableOrders();document.getElementById('menuTitle').textContent='Scegli i prodotti — Tavolo '+selectedTable});
-document.getElementById('sendPrint').onclick=()=>{if(!selectedTable){alert('Seleziona prima il tavolo.');return}if(!cart.length){alert('Aggiungi almeno un prodotto.');return}let order={table:selectedTable,time:new Date().toISOString(),items:cart.map(x=>({...x})),note:document.getElementById('orderNote').value.trim()};if(!data.tables[selectedTable])data.tables[selectedTable]=[];data.tables[selectedTable].push(order);data.history.push(order);save();cart=[];document.getElementById('orderNote').value='';renderCart();printOrder(order)};
+function stationKey(){return selectedTable&&selectedStation?selectedTable+'|'+selectedStation:null}
+function stationLabel(o){return o.station==='Completo'?'Completo':(o.station||'Completo')}
+function renderTables(){document.querySelectorAll('.table-btn').forEach(b=>{let n=b.dataset.table;b.classList.toggle('active',String(selectedTable)===n);let count=Object.keys(data.tables).filter(k=>k.startsWith(n+'|')).reduce((a,k)=>a+(data.tables[k]||[]).length,0)+(data.tables[n]||[]).length;b.querySelector('small').textContent=count?count+' com.':'Libero'})}
+function renderStations(){let panel=document.getElementById('stationPanel');panel.hidden=!selectedTable;if(!selectedTable)return;let names=['Muro','Finestra','Centrale','Completo'];document.getElementById('stations').innerHTML=names.map(n=>`<button class="table-btn ${selectedStation===n?'active':''}" type="button" data-station="${n}">${n.toUpperCase()}<small>${(data.tables[selectedTable+'|'+n]||[]).length} com.</small></button>`).join('');document.querySelectorAll('[data-station]').forEach(b=>b.onclick=()=>{selectedStation=b.dataset.station;cart=[];document.getElementById('orderNote').value='';renderStations();renderCart();renderTableOrders();document.getElementById('menuTitle').textContent='Scegli i prodotti — Tavolo '+selectedTable+' · '+selectedStation})}
+function renderTableOrders(){let el=document.getElementById('tableOrders');if(!selectedTable||!selectedStation){el.innerHTML='<p class="hint">Seleziona tavolo e postazione.</p>';return}let orders=data.tables[stationKey()]||[];el.innerHTML=orders.length?orders.map((o,i)=>`<div class="history-item"><strong>Comanda ${i+1}</strong> · ${new Date(o.time).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}<br>${o.items.map(x=>`${x.qty} × ${esc(x.name)}`).join('<br>')}${o.note?`<br><em>Nota: ${esc(o.note)}</em>`:''}</div>`).join(''):'<p class="hint">Nessuna comanda ancora inviata a questa postazione.</p>'}
+function renderHistory(){let el=document.getElementById('history');let f=document.getElementById('historyFilter')?.value||'all';let arr=[...data.history].filter(o=>f==='all'||String(o.table)===f).sort((a,b)=>new Date(b.time)-new Date(a.time));el.innerHTML=arr.length?arr.map(o=>`<div class="history-item"><strong>Tavolo ${o.table} · ${esc(stationLabel(o))}</strong> · ${new Date(o.time).toLocaleString('it-IT')}<br>${o.items.map(x=>`${x.qty} × ${esc(x.name)}`).join(', ')}${o.note?`<br><em>Nota: ${esc(o.note)}</em>`:''}</div>`).join(''):'<p class="hint">Nessuna comanda registrata.</p>'}
+function printOrder(order){let t=document.getElementById('ticket');t.innerHTML=`<h1>TAVERNA DELLO SBANDIERATORE</h1><div class="center">COMANDA CUCINA</div><div class="rule"></div><div class="trow"><strong>TAVOLO ${order.table} · ${esc(stationLabel(order))}</strong><span>${new Date(order.time).toLocaleString('it-IT')}</span></div><div class="rule"></div>${order.items.map(x=>`<div class="trow"><strong>${x.qty} × ${esc(x.name)}</strong></div>`).join('')} ${order.note?`<div class="rule"></div><div class="note"><strong>NOTE:</strong> ${esc(order.note)}</div>`:''}<div class="rule"></div><div class="center">Buon lavoro!</div>`;window.print()}
+document.querySelectorAll('.table-btn[data-table]').forEach(b=>b.onclick=()=>{selectedTable=b.dataset.table;selectedStation=null;cart=[];document.getElementById('orderNote').value='';renderTables();renderStations();renderCart();renderTableOrders();document.getElementById('menuTitle').textContent='Scegli la postazione del tavolo '+selectedTable});
+document.getElementById('sendPrint').onclick=()=>{if(!selectedTable||!selectedStation){alert('Seleziona prima tavolo e postazione.');return}if(!cart.length){alert('Aggiungi almeno un prodotto.');return}let order={table:selectedTable,station:selectedStation,time:new Date().toISOString(),items:cart.map(x=>({...x})),note:document.getElementById('orderNote').value.trim()};let key=stationKey();if(!data.tables[key])data.tables[key]=[];data.tables[key].push(order);data.history.push(order);save();cart=[];document.getElementById('orderNote').value='';renderCart();printOrder(order)};
 document.getElementById('clearCart').onclick=()=>{if(cart.length&&confirm('Vuoi svuotare la comanda in preparazione?')){cart=[];document.getElementById('orderNote').value='';renderCart()}};
-document.getElementById('closeTable').onclick=()=>{if(!selectedTable){alert('Seleziona prima il tavolo.');return}let n=(data.tables[selectedTable]||[]).length;if(!n){alert('Il tavolo non ha comande aperte.');return}if(confirm('Confermi la chiusura del tavolo '+selectedTable+'? Le comande aperte verranno rimosse da questo telefono.')){delete data.tables[selectedTable];save();renderTableOrders();alert('Tavolo '+selectedTable+' chiuso. Lo storico recente resta disponibile.')}};
-renderCategories();renderProducts();renderTables();renderCart();renderHistory();
+document.getElementById('closeTable').onclick=()=>{if(!selectedTable||!selectedStation){alert('Seleziona tavolo e postazione.');return}let key=stationKey(),n=(data.tables[key]||[]).length;if(!n){alert('Questa postazione non ha comande aperte.');return}if(confirm('Confermi la chiusura di Tavolo '+selectedTable+' · '+selectedStation+'? Le comande resteranno nel registro.')){delete data.tables[key];save();renderStations();renderTableOrders();alert('Postazione chiusa. Le comande restano nell’archivio.')}};
+document.getElementById('historyFilter').onchange=renderHistory;
+document.getElementById('exportCsv').onclick=()=>{let rows=[['Data','Ora','Tavolo','Postazione','Prodotto','Quantita','Note']];data.history.slice().sort((a,b)=>new Date(a.time)-new Date(b.time)).forEach(o=>o.items.forEach(x=>rows.push([new Date(o.time).toLocaleDateString('it-IT'),new Date(o.time).toLocaleTimeString('it-IT'),o.table,stationLabel(o),x.name,x.qty,o.note||''])));let csv='\\ufeff'+rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';')).join('\\r\\n');let blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='registro-comande-taverna.csv';a.click();URL.revokeObjectURL(url)};
+renderCategories();renderProducts();renderTables();renderStations();renderCart();renderHistory();
 </script>
 </body>
 </html>
