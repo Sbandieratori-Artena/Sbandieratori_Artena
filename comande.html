@@ -95,8 +95,17 @@ button{cursor:pointer}
   <label class="eyebrow" for="orderNote" style="display:block;margin:13px 0 6px">Note per la cucina (facoltative)</label>
   <textarea class="field" id="orderNote" rows="2" placeholder="Es. senza formaggio, ben cotto..."></textarea>
   <div class="actions" style="margin-top:12px"><button class="primary" id="sendPrint" type="button">Stampa comanda</button><button class="secondary" id="clearCart" type="button">Svuota comanda</button></div>
-  <button class="secondary" id="testPrinter" type="button" style="width:100%;margin-top:8px">Prova stampa Bluetooth</button>
-  <p class="hint">La stampa viene inoltrata a POS Printer Driver. Nel driver deve essere selezionata e salvata la NETUM tramite Bluetooth, non tramite IP. Ogni invio crea una nuova comanda per il tavolo selezionato.</p>
+  <div class="panel" style="margin:12px 0 0;padding:12px;background:#fbf5e9;border-color:#d8c69f">
+   <h2 style="font-size:.95rem;margin-bottom:8px">Stampante Bluetooth</h2>
+   <div id="btStatus" class="hint" role="status" aria-live="polite">Nessuna stampante collegata.</div>
+   <div class="actions" style="margin-top:9px">
+    <button class="secondary" id="connectBluetooth" type="button">Cerca stampante Bluetooth</button>
+    <button class="secondary" id="disconnectBluetooth" type="button" disabled>Disconnetti</button>
+   </div>
+   <button class="secondary" id="testPrinter" type="button" style="width:100%;margin-top:8px" disabled>Prova stampa Bluetooth</button>
+   <p class="hint" style="margin-bottom:0">Ricerca diretta Bluetooth Classic / SPP dal browser Chrome Android: non usa POSPrinter e non richiede un indirizzo IP. È il collegamento previsto per la NETUM NT-1809DD.</p>
+  </div>
+  <p class="hint">Ogni invio crea una nuova comanda per il tavolo selezionato. La stampa viene inviata direttamente alla stampante Bluetooth collegata.</p>
  </section>
  <section class="panel">
   <h2>Comande del tavolo selezionato</h2><div id="tableOrders"><p class="hint">Seleziona un tavolo per vedere le comande.</p></div>
@@ -179,37 +188,46 @@ function renderTables(){document.querySelectorAll('.table-btn').forEach(b=>{let 
 function renderStations(){let panel=document.getElementById('stationPanel');panel.hidden=!selectedTable;if(!selectedTable)return;let names=['Muro','Finestra','Centrale','Completo'];document.getElementById('stations').innerHTML=names.map(n=>`<button class="table-btn ${selectedStation===n?'active':''}" type="button" data-station="${n}">${n.toUpperCase()}<small>${(data.tables[selectedTable+'|'+n]||[]).length} com.</small></button>`).join('');document.querySelectorAll('[data-station]').forEach(b=>b.onclick=()=>{selectedStation=b.dataset.station;cart=[];document.getElementById('orderNote').value='';renderStations();renderCart();renderTableOrders();document.getElementById('menuTitle').textContent='Scegli i prodotti — Tavolo '+selectedTable+' · '+selectedStation})}
 function renderTableOrders(){let el=document.getElementById('tableOrders');if(!selectedTable||!selectedStation){el.innerHTML='<p class="hint">Seleziona tavolo e postazione.</p>';return}let orders=data.tables[stationKey()]||[];el.innerHTML=orders.length?orders.map((o,i)=>`<div class="history-item"><strong>Comanda ${i+1}</strong> · ${new Date(o.time).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}<br>${o.items.map(x=>`${x.qty} × ${esc(x.name)}`).join('<br>')}${o.note?`<br><em>Nota: ${esc(o.note)}</em>`:''}</div>`).join(''):'<p class="hint">Nessuna comanda ancora inviata a questa postazione.</p>'}
 function renderHistory(){let el=document.getElementById('history');let f=document.getElementById('historyFilter')?.value||'all';let arr=[...data.history].filter(o=>f==='all'||String(o.table)===f).sort((a,b)=>new Date(b.time)-new Date(a.time));el.innerHTML=arr.length?arr.map(o=>`<div class="history-item"><strong>Tavolo ${o.table} · ${esc(stationLabel(o))}</strong> · ${new Date(o.time).toLocaleString('it-IT')}<br>${o.items.map(x=>`${x.qty} × ${esc(x.name)}`).join(', ')}${o.note?`<br><em>Nota: ${esc(o.note)}</em>`:''}</div>`).join(''):'<p class="hint">Nessuna comanda registrata.</p>'}
-function printerSafeText(value){return String(value??'').replace(/\$/g,' ').replace(/\+/g,' più ').replace(/[&?#%]/g,' ').replace(/[\r\n]+/g,' ').replace(/\s{2,}/g,' ').trim()}
-function sendToPosPrinter(text){
-  // POS Printer Driver ESC/POS riceve le stampe web tramite questo schema URI documentato.
-  // La stampante Bluetooth va prima associata e selezionata/salvata nell'app driver Android.
-  if(!/Android/i.test(navigator.userAgent)){alert('La stampa Bluetooth tramite POS Printer Driver è disponibile dal browser Android del telefono.');return false}
-  const link=document.createElement('a');
-  link.href='com.fidelier.printfromweb://?'+text;
-  link.style.display='none';document.body.appendChild(link);link.click();link.remove();
-  return true;
+// Stampa Bluetooth Classic SPP diretta tramite Web Serial API (Chrome Android 138+).
+// La NETUM NT-1809DD usa il profilo seriale SPP; non viene usato POSPrinter.
+let btPort=null,btWriter=null;
+const btStatus=document.getElementById('btStatus');
+function setBtStatus(message){btStatus.textContent=message}
+function updateBtButtons(){const connected=!!btPort&&!!btPort.writable;document.getElementById('connectBluetooth').disabled=connected;document.getElementById('disconnectBluetooth').disabled=!btPort;document.getElementById('testPrinter').disabled=!connected}
+function printerSafeText(value){return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7E]/g,' ').replace(/[\r\n]+/g,' ').replace(/\s{2,}/g,' ').trim()}
+async function connectBluetoothPrinter(){
+  if(!('serial' in navigator)){setBtStatus('Bluetooth seriale non disponibile in questo browser. Usa Google Chrome aggiornato su Android (versione 138 o successiva) e apri il sito tramite HTTPS.');return}
+  try{
+    setBtStatus('Ricerca dispositivi Bluetooth SPP… scegli NETUM NT-1809DD nella finestra di Chrome.');
+    const port=await navigator.serial.requestPort();
+    setBtStatus('Apertura collegamento con la stampante…');
+    await port.open({baudRate:9600,dataBits:8,stopBits:1,parity:'none',flowControl:'none'});
+    btPort=port;setBtStatus('Stampante Bluetooth collegata. Pronta per la stampa.');updateBtButtons();
+  }catch(err){btPort=null;btWriter=null;updateBtButtons();if(err.name==='NotFoundError')setBtStatus('Nessuna stampante selezionata.');else setBtStatus('Connessione non riuscita: '+(err.message||err));}
 }
-function buildPrinterTicket(order){
-  const lines=[];
-  lines.push('$big$TAVERNA DELLO SBANDIERATORE$intro$');
-  lines.push('$small$COMANDA CUCINA$intro$$intro$');
-  lines.push('$big$TAVOLO '+printerSafeText(order.table)+' - '+printerSafeText(stationLabel(order))+'$intro$');
-  lines.push('$small$'+new Date(order.time).toLocaleString('it-IT')+'$intro$');
-  lines.push('--------------------------------$intro$');
-  order.items.forEach(item=>lines.push('$big$'+item.qty+' x '+printerSafeText(item.name)+'$intro$'));
-  if(order.note){lines.push('--------------------------------$intro$');lines.push('$small$NOTE CUCINA:$intro$'+printerSafeText(order.note)+'$intro$')}
-  lines.push('--------------------------------$intro$$intro$Buon lavoro!$intro$$intro$$cut$');
-  return lines.join('');
+async function disconnectBluetoothPrinter(){try{if(btWriter){btWriter.releaseLock();btWriter=null}if(btPort){await btPort.close()}}catch(e){}btPort=null;btWriter=null;setBtStatus('Stampante disconnessa.');updateBtButtons()}
+async function writePrinterBytes(bytes){
+  if(!btPort||!btPort.writable)throw new Error('Collega prima la stampante Bluetooth tramite il pulsante Cerca stampante Bluetooth.');
+  const writer=btPort.writable.getWriter();
+  try{const chunkSize=180;for(let i=0;i<bytes.length;i+=chunkSize){await writer.write(bytes.slice(i,i+chunkSize));await new Promise(r=>setTimeout(r,25))}}
+  finally{writer.releaseLock()}
 }
-function printOrder(order){return sendToPosPrinter(buildPrinterTicket(order))}
-function testBluetoothPrinter(){
-  const now=new Date().toLocaleString('it-IT');
-  const test='$big$TAVERNA DELLO SBANDIERATORE$intro$$intro$PROVA STAMPA BLUETOOTH$intro$NETUM NT-1809DD$intro$$small$POS Printer Driver$intro$'+now+'$intro$$intro$Se leggi questo messaggio, la stampa funziona.$intro$$intro$$cut$';
-  sendToPosPrinter(test);
+function makeEscPosTicket(order){
+  const enc=new TextEncoder(),chunks=[];const add=s=>chunks.push(enc.encode(s));
+  add('\x1B@');add('\x1B a\x01');add('TAVERNA DELLO SBANDIERATORE\n');add('COMANDA CUCINA\n\n');
+  add('\x1B a\x00');add('TAVOLO '+printerSafeText(order.table)+' - '+printerSafeText(stationLabel(order))+'\n');add(new Date(order.time).toLocaleString('it-IT')+'\n');add('--------------------------------\n');
+  order.items.forEach(item=>add(String(item.qty)+' x '+printerSafeText(item.name)+'\n'));
+  if(order.note)add('--------------------------------\nNOTE CUCINA:\n'+printerSafeText(order.note)+'\n');
+  add('--------------------------------\n\nBuon lavoro!\n\n\n');add('\x1D V \x00');
+  const total=chunks.reduce((n,c)=>n+c.length,0),out=new Uint8Array(total);let offset=0;chunks.forEach(c=>{out.set(c,offset);offset+=c.length});return out;
 }
+async function printOrder(order){await writePrinterBytes(makeEscPosTicket(order));return true}
+async function testBluetoothPrinter(){try{const order={table:'TEST',station:'Bluetooth',time:new Date().toISOString(),items:[{qty:1,name:'PROVA STAMPA NETUM NT-1809DD'}],note:'Connessione Bluetooth Classic SPP diretta'};await printOrder(order);setBtStatus('Test inviato alla stampante.');}catch(err){setBtStatus('Errore di stampa: '+err.message);alert('Stampa non riuscita: '+err.message)}}
+document.getElementById('connectBluetooth').onclick=connectBluetoothPrinter;
+document.getElementById('disconnectBluetooth').onclick=disconnectBluetoothPrinter;
 document.getElementById('testPrinter').onclick=testBluetoothPrinter;
 document.querySelectorAll('.table-btn[data-table]').forEach(b=>b.onclick=()=>{selectedTable=b.dataset.table;selectedStation=null;cart=[];document.getElementById('orderNote').value='';renderTables();renderStations();renderCart();renderTableOrders();document.getElementById('menuTitle').textContent='Scegli la postazione del tavolo '+selectedTable});
-document.getElementById('sendPrint').onclick=()=>{if(!selectedTable||!selectedStation){alert('Seleziona prima tavolo e postazione.');return}if(!cart.length){alert('Aggiungi almeno un prodotto.');return}let order={table:selectedTable,station:selectedStation,time:new Date().toISOString(),items:cart.map(x=>({...x})),note:document.getElementById('orderNote').value.trim()};let key=stationKey();if(!data.tables[key])data.tables[key]=[];data.tables[key].push(order);data.history.push(order);save();cart=[];document.getElementById('orderNote').value='';renderCart();printOrder(order)};
+document.getElementById('sendPrint').onclick=async()=>{if(!selectedTable||!selectedStation){alert('Seleziona prima tavolo e postazione.');return}if(!cart.length){alert('Aggiungi almeno un prodotto.');return}if(!btCharacteristic||!btDevice?.gatt?.connected){alert('Collega prima la stampante Bluetooth con il pulsante Cerca stampante Bluetooth.');return}let order={table:selectedTable,station:selectedStation,time:new Date().toISOString(),items:cart.map(x=>({...x})),note:document.getElementById('orderNote').value.trim()};try{await printOrder(order);let key=stationKey();if(!data.tables[key])data.tables[key]=[];data.tables[key].push(order);data.history.push(order);save();cart=[];document.getElementById('orderNote').value='';renderCart();setBtStatus('Comanda inviata alla stampante.')}catch(err){alert('La comanda non è stata registrata perché la stampa non è riuscita: '+err.message);setBtStatus('Errore di stampa: '+err.message)}};
 document.getElementById('clearCart').onclick=()=>{if(cart.length&&confirm('Vuoi svuotare la comanda in preparazione?')){cart=[];document.getElementById('orderNote').value='';renderCart()}};
 document.getElementById('closeTable').onclick=()=>{if(!selectedTable||!selectedStation){alert('Seleziona tavolo e postazione.');return}let key=stationKey(),n=(data.tables[key]||[]).length;if(!n){alert('Questa postazione non ha comande aperte.');return}if(confirm('Confermi la chiusura di Tavolo '+selectedTable+' · '+selectedStation+'? Le comande resteranno nel registro.')){delete data.tables[key];save();renderStations();renderTableOrders();alert('Postazione chiusa. Le comande restano nell’archivio.')}};
 document.getElementById('historyFilter').onchange=renderHistory;
